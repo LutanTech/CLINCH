@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Disappearing Multi-Chat</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body {
+            overscroll-behavior-y: contain;
+        }
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="h-full bg-slate-950 text-slate-100 flex flex-col overflow-hidden">
+
+    <div id="offline-bar" class="hidden bg-rose-600/90 backdrop-blur-md text-white text-xs font-semibold px-4 py-2 text-center transition-all duration-300 flex items-center justify-center gap-2 z-50">
+        <svg class="animate-pulse w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 5.636a9 9 0 010 12.728m0 0l-2.829-2.829m2.829 2.829L21 21M15.536 8.464a5 5 0 010 7.072m0 0l-2.829-2.829m-4.243 2.829a4.978 4.978 0 01-1.414-3.536 4.978 4.978 0 011.414-3.536m0 0L4.828 4.828M8.364 18.364l-2.829 2.829m2.829-2.829a9 9 0 01-1.414-6.364M12 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+        Disconnected. Attempting to restore interface... Messages will queue.
+    </div>
+
+    <div id="toast" class="fixed top-6 right-6 bg-emerald-500 text-slate-950 px-5 py-3 rounded-xl font-bold shadow-2xl shadow-emerald-500/20 z-50 transform translate-y-12 opacity-0 pointer-events-none transition-all duration-300">
+        COPIED CHAT LINK
+    </div>
+
+    <div class="flex h-full w-full relative">
+        <div class="w-full md:w-80 lg:w-96 bg-slate-900 border-r border-slate-800 flex flex-col {% if current_room %}hidden md:flex{% else %}flex{% endif %}">
+            <div class="p-6 border-b border-slate-800/80">
+                <div class="flex items-center gap-4 mb-6">
+                    <div id="my-profile-dp" class="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-white shadow-lg shadow-inner bg-slate-800">
+                        --
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div id="my-profile-name" class="font-bold text-slate-100 truncate">Initializing...</div>
+                        <div class="flex items-center gap-1.5 mt-0.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            <span class="text-xs text-emerald-400 font-medium">Session Storage Active</span>
+                        </div>
+                    </div>
+                </div>
+                <button onclick="createNewChat()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-3 px-4 rounded-xl shadow-lg shadow-indigo-600/20 active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                    New Live Chat
+                </button>
+            </div>
+
+            <div id="channels-container" class="flex-1 overflow-y-auto p-4 space-y-2 scrollbar-hide">
+                <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-2 mb-2">Available Channels</div>
+            </div>
+        </div>
+
+        <div class="flex-1 flex flex-col bg-slate-950 {% if current_room %}flex{% else %}hidden md:flex{% endif %}">
+            {% if current_room %}
+            <div class="h-16 px-6 border-b border-slate-900 bg-slate-900/60 backdrop-blur-md flex justify-between items-center z-10">
+                <div class="flex items-center gap-3">
+                    <button onclick="goBack()" class="md:hidden p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                    </button>
+                    <div>
+                        <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Session Active Room</span>
+                        <h3 class="font-mono text-sm font-semibold text-indigo-400 truncate max-w-[150px] sm:max-w-xs">{{ current_room }}</h3>
+                    </div>
+                </div>
+                <button onclick="copyLink(event, '{{ current_room }}')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700/50 text-slate-200 text-xs font-semibold py-2 px-3.5 rounded-lg active:scale-[0.98] transition-all flex items-center gap-1.5">
+                    <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"></path></svg>
+                    Copy Link
+                </button>
+            </div>
+
+            <div id="messages-container" class="flex-1 overflow-y-auto p-6 space-y-4 scrollbar-hide"></div>
+
+            <div id="typing-box" class="px-6 py-1.5 text-xs text-emerald-400 font-medium h-6"></div>
+
+            <div class="p-4 bg-slate-900/60 border-t border-slate-900 backdrop-blur-md">
+                <div class="flex gap-2 items-center">
+                    <input type="text" id="msg-text" class="flex-1 bg-slate-950/80 border border-slate-800 focus:border-indigo-500 rounded-xl px-4 py-3 text-sm text-slate-100 placeholder-slate-500 outline-none transition-all" placeholder="Write an encrypted transmission..." oninput="sendTypingStatus(true)" onblur="sendTypingStatus(false)">
+                    <button onclick="dispatchMessage()" class="bg-indigo-600 hover:bg-indigo-500 text-white p-3 rounded-xl shadow-lg shadow-indigo-600/20 active:scale-[0.95] transition-all">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                    </button>
+                </div>
+                <div class="flex items-center justify-between mt-3 px-1">
+                    <div class="flex gap-4 items-center">
+                        <label class="cursor-pointer text-xs font-semibold text-slate-400 hover:text-slate-200 transition-colors flex items-center gap-1.5">
+                            <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                            Image
+                            <input type="file" id="file-input" accept="image/*" class="hidden" onchange="previewAndLoadImage(this)">
+                        </label>
+                        <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                            <input type="checkbox" id="view-once-check" class="rounded border-slate-800 text-indigo-600 bg-slate-950 focus:ring-0">
+                            <span class="text-xs text-slate-400">View Once</span>
+                        </label>
+                    </div>
+                    <span id="file-status" class="text-xs text-emerald-400 font-medium truncate max-w-[120px]"></span>
+                </div>
+            </div>
+            {% else %}
+            <div class="flex-1 flex flex-col items-center justify-center p-8 text-center max-w-lg mx-auto">
+                <div class="w-16 h-16 rounded-2xl bg-indigo-600/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 text-2xl mb-6">
+                    ⚡
+                </div>
+                <h2 class="text-xl font-bold text-slate-100">Establish Immediate Link</h2>
+                <p class="text-slate-400 text-sm mt-3 leading-relaxed">Create a fresh communication node or utilize an external invitation hash to establish live ephemeral data sync.</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <script>
+        let socket;
+        const currentRoomId = "{{ current_room or '' }}";
+        let myUserId = sessionStorage.getItem('chat_user_id');
+        let myProfile = null;
+        let typingTimeout = null;
+        let packedImageBase64 = null;
+        let messageQueue = [];
+
+        window.addEventListener('touchstart', function(e) {
+            if (window.scrollY === 0) {
+                window.scrollTo(0, 1);
+            }
+        }, { passive: false });
+
+        window.addEventListener('online', syncOfflineQueue);
+        window.addEventListener('offline', () => {
+            document.getElementById('offline-bar').classList.remove('hidden');
+        });
+
+        if (!navigator.onLine) {
+            document.getElementById('offline-bar').classList.remove('hidden');
+        }
+
+        fetch('/api/init_session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_id: myUserId })
+        })
+        .then(res => res.json())
+        .then(data => {
+            myUserId = data.id;
+            myProfile = data;
+            sessionStorage.setItem('chat_user_id', data.id);
+            
+            const dp = document.getElementById('my-profile-dp');
+            dp.style.backgroundColor = data.avatar_color;
+            dp.innerText = data.username.substring(0, 2).toUpperCase();
+            document.getElementById('my-profile-name').innerText = data.username;
+
+            if (currentRoomId) {
+                fetch('/api/register_participant', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ user_id: myUserId, room_id: currentRoomId })
+                }).then(() => {
+                    initSocketConnection();
+                    loadChannelsList();
+                    loadPreviousMessages();
+                });
+            } else {
+                initSocketConnection();
+                loadChannelsList();
+            }
+        });
+
+        function initSocketConnection() {
+            socket = io({ query: { user_id: myUserId } });
+
+            socket.on('connect', () => {
+                document.getElementById('offline-bar').classList.add('hidden');
+                if (currentRoomId) {
+                    socket.emit('join_chat_room', { room_id: currentRoomId, user_id: myUserId });
+                }
+                syncOfflineQueue();
+            });
+
+            socket.on('disconnect', () => {
+                document.getElementById('offline-bar').classList.remove('hidden');
+            });
+
+            socket.on('receive_msg', function(data) {
+                if (!currentRoomId) return;
+                const container = document.getElementById('messages-container');
+                const isMe = data.user_id === myUserId;
+                
+                const existingLocal = document.getElementById(`msg-wrapper-${data.msg_id}`);
+                if (isMe && existingLocal) {
+                    return;
+                }
+
+                const row = document.createElement('div');
+                row.id = `msg-wrapper-${data.msg_id}`;
+                row.className = `msg-row flex gap-3 max-w-[85%] ${isMe ? 'me self-end flex-row-reverse ml-auto' : 'self-start mr-auto'}`;
+                
+                let innerContent = "";
+                if (data.view_once) {
+                    if (isMe) {
+                        innerContent = `<div class="text-xs italic text-indigo-400">[View Once Protection Sent]</div>`;
+                    } else {
+                        innerContent = `<div class="bg-slate-900 border border-dashed border-indigo-500/40 text-xs font-semibold text-indigo-400 p-3 rounded-xl text-center cursor-pointer hover:border-indigo-500 hover:text-indigo-300 transition-all select-none" id="vo-${data.msg_id}" onclick="unveilViewOnceMessage('${data.msg_id}', '${btoa(encodeURIComponent(data.text || ""))}', '${data.image || ""}')">Reveal Ephemeral Information</div>`;
+                    }
+                } else {
+                    if (data.text) innerContent += `<div class="text-sm">${escapeHtml(data.text)}</div>`;
+                    if (data.image) innerContent += `<img src="${data.image}" class="max-w-full max-h-60 rounded-lg mt-2 border border-slate-800" />`;
+                }
+
+                row.innerHTML = `
+                    <div class="dp w-8 h-8 rounded-xl flex-shrink-0 flex items-center justify-center font-bold text-white text-xs border border-white/20" style="background: ${data.color}">${data.username.substring(0,2).toUpperCase()}</div>
+                    <div class="${isMe ? 'bg-indigo-650/80' : 'bg-slate-900'} border border-slate-800/80 p-3.5 rounded-2xl ${isMe ? 'rounded-tr-none' : 'rounded-tl-none'} relative shadow-xl">
+                        <div class="text-[10px] text-slate-500 font-bold mb-1">${data.username}</div>
+                        <div id="content-box-${data.msg_id}">${innerContent}</div>
+                        ${isMe ? `
+                        <div class="flex items-center justify-end gap-1 mt-1.5">
+                            <span id="tick-container-${data.msg_id}">
+                                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                            </span>
+                        </div>
+                        ` : ''}
+                    </div>
+                `;
+                
+                container.appendChild(row);
+                container.scrollTop = container.scrollHeight;
+
+                if (!isMe) {
+                    socket.emit('msg_delivered', {
+                        room_id: currentRoomId,
+                        msg_id: data.msg_id,
+                        user_id: myUserId
+                    });
+
+                    if (document.hidden) {
+                        if (Notification.permission === "granted") {
+                            new Notification(`New dispatch from ${data.username}`);
+                        }
+                    }
+                }
+            });
+
+            socket.on('msg_delivered_update', function(data) {
+                const tickBox = document.getElementById(`tick-container-${data.msg_id}`);
+                if (tickBox) {
+                    tickBox.innerHTML = `
+                        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7M11 17l2 2 4-4"></path>
+                        </svg>
+                    `;
+                }
+            });
+
+            socket.on('typing_update', function(data) {
+                const tBox = document.getElementById('typing-box');
+                if (data.is_typing) {
+                    tBox.innerText = `${data.username} is typing...`;
+                } else {
+                    tBox.innerText = '';
+                }
+            });
+        }
+
+        function loadChannelsList() {
+            fetch(`/api/user_rooms/${myUserId}`)
+                .then(res => res.json())
+                .then(rooms => {
+                    const container = document.getElementById('channels-container');
+                    container.innerHTML = `<div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-2 mb-2">Available Channels</div>`;
+                    rooms.forEach(room => {
+                        const activeClass = room.id === currentRoomId ? 'bg-indigo-600/10 border-indigo-500/30 text-slate-100' : 'bg-slate-950/40 border-transparent hover:bg-slate-800/50 hover:border-slate-800 text-slate-400 hover:text-slate-200';
+                        const dotClass = room.id === currentRoomId ? 'bg-indigo-400' : 'bg-slate-700';
+                        const roomElement = document.createElement('div');
+                        roomElement.onclick = () => switchRoom(room.id);
+                        roomElement.className = `group p-4 rounded-xl cursor-pointer transition-all border ${activeClass} flex justify-between items-start`;
+                        roomElement.innerHTML = `
+                            <div class="flex-1 min-w-0">
+                                <div class="font-semibold text-sm truncate flex items-center gap-1.5">
+                                    <span class="w-2 h-2 rounded-full ${dotClass}"></span>
+                                    Channel ${room.id.substring(0, 8).toUpperCase()}
+                                </div>
+                                <button onclick="copyLink(event, '${room.id}')" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium mt-2 flex items-center gap-1">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"></path></svg>
+                                    Copy Invite
+                                </button>
+                            </div>
+                        `;
+                        container.appendChild(roomElement);
+                    });
+                });
+        }
+
+        function loadPreviousMessages() {
+            fetch(`/api/room_messages/${currentRoomId}`)
+                .then(res => res.json())
+                .then(messages => {
+                    const container = document.getElementById('messages-container');
+                    container.innerHTML = '';
+                    messages.forEach(data => {
+                        const isMe = data.user_id === myUserId;
+                        const row = document.createElement('div');
+                        row.id = `msg-wrapper-${data.msg_id}`;
+                        row.className = `msg-row flex gap-3 max-w-[85%] ${isMe ? 'me self-end flex-row-reverse ml-auto' : 'self-start mr-auto'}`;
+                        
+                        let innerContent = "";
+                        if (data.view_once) {
+                            if (isMe) {
+                                innerContent = `<div class="text-xs italic text-indigo-400">[View Once Protection Sent]</div>`;
+                            } else {
+                                innerContent = `<div class="bg-slate-900 border border-dashed border-indigo-500/40 text-xs font-semibold text-indigo-400 p-3 rounded-xl text-center cursor-pointer hover:border-indigo-500 hover:text-indigo-300 transition-all select-none" id="vo-${data.msg_id}" onclick="unveilViewOnceMessage('${data.msg_id}', '${btoa(encodeURIComponent(data.text || ""))}', '${data.image || ""}')">Reveal Ephemeral Information</div>`;
+                            }
+                        } else {
+                            if (data.text) innerContent += `<div class="text-sm">${escapeHtml(data.text)}</div>`;
+                            if (data.image) innerContent += `<img src="${data.image}" class="max-w-full max-h-60 rounded-lg mt-2 border border-slate-800" />`;
+                        }
+
+                        row.innerHTML = `
+                            <div class="dp w-8 h-8 rounded-xl flex-shrink-0 flex items-center justify-center font-bold text-white text-xs border border-white/20" style="background: ${data.color}">${data.username.substring(0,2).toUpperCase()}</div>
+                            <div class="${isMe ? 'bg-indigo-650/80' : 'bg-slate-900'} border border-slate-800/80 p-3.5 rounded-2xl ${isMe ? 'rounded-tr-none' : 'rounded-tl-none'} relative shadow-xl">
+                                <div class="text-[10px] text-slate-500 font-bold mb-1">${data.username}</div>
+                                <div id="content-box-${data.msg_id}">${innerContent}</div>
+                                ${isMe ? `
+                                <div class="flex items-center justify-end gap-1 mt-1.5">
+                                    <span id="tick-container-${data.msg_id}">
+                                        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7M11 17l2 2 4-4"></path>
+                                        </svg>
+                                    </span>
+                                </div>
+                                ` : ''}
+                            </div>
+                        `;
+                        container.appendChild(row);
+                    });
+                    container.scrollTop = container.scrollHeight;
+                });
+        }
+
+        function goBack() {
+            window.location.href = '/';
+        }
+
+        function createNewChat() {
+            const newRoomId = 'room-' + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+            window.location.href = '/chat/' + newRoomId;
+        }
+
+        function switchRoom(roomId) {
+            window.location.href = '/chat/' + roomId;
+        }
+
+        function copyLink(e, roomId) {
+            e.stopPropagation();
+            const link = window.location.origin + '/chat/' + roomId;
+            navigator.clipboard.writeText(link).then(() => {
+                const toast = document.getElementById('toast');
+                toast.classList.remove('opacity-0', 'translate-y-12', 'pointer-events-none');
+                setTimeout(() => {
+                    toast.classList.add('opacity-0', 'translate-y-12', 'pointer-events-none');
+                }, 2000);
+            });
+        }
+
+        function previewAndLoadImage(input) {
+            if (input.files && input.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = new Image();
+                    img.onload = function() {
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        const maxW = 800;
+                        const maxH = 800;
+                        let w = img.width;
+                        let h = img.height;
+                        if (w > maxW || h > maxH) {
+                            if (w > h) { h *= maxW / w; w = maxW; }
+                            else { w *= maxH / h; h = maxH; }
+                        }
+                        canvas.width = w;
+                        canvas.height = h;
+                        ctx.drawImage(img, 0, 0, w, h);
+                        packedImageBase64 = canvas.toDataURL('image/jpeg', 0.7);
+                        document.getElementById('file-status').innerText = "Loaded File";
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(input.files[0]);
+            }
+        }
+
+        function sendTypingStatus(isTyping) {
+            if (!currentRoomId || !navigator.onLine || !socket) return;
+            socket.emit('typing_status', { room_id: currentRoomId, user_id: myUserId, is_typing: isTyping });
+            if (isTyping) {
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => { sendTypingStatus(false); }, 2000);
+            }
+        }
+
+        function dispatchMessage() {
+            const textInput = document.getElementById('msg-text');
+            const viewOnceCheck = document.getElementById('view-once-check');
+            const text = textInput.value.trim();
+            
+            if (!text && !packedImageBase64) return;
+            
+            const localMsgId = 'msg-' + Math.random().toString(36).substring(2, 11);
+            
+            const payload = {
+                msg_id: localMsgId,
+                room_id: currentRoomId,
+                user_id: myUserId,
+                text: text,
+                image: packedImageBase64,
+                view_once: viewOnceCheck.checked
+            };
+
+            if (!navigator.onLine || !socket || !socket.connected) {
+                renderQueuedMessage(payload);
+                messageQueue.push(payload);
+            } else {
+                renderTemporaryLocalMessage(payload);
+                socket.emit('send_msg', payload);
+            }
+
+            textInput.value = '';
+            viewOnceCheck.checked = false;
+            packedImageBase64 = null;
+            document.getElementById('file-status').innerText = "";
+            sendTypingStatus(false);
+        }
+
+        function renderQueuedMessage(data) {
+            const container = document.getElementById('messages-container');
+            const row = document.createElement('div');
+            row.id = `msg-wrapper-${data.msg_id}`;
+            row.className = 'msg-row me flex gap-3 max-w-[85%] self-end flex-row-reverse ml-auto';
+            
+            let innerContent = "";
+            if (data.view_once) {
+                innerContent = `<div class="text-xs italic text-indigo-400">[View Once Protection Queueing]</div>`;
+            } else {
+                if (data.text) innerContent += `<div class="text-sm">${escapeHtml(data.text)}</div>`;
+                if (data.image) innerContent += `<img src="${data.image}" class="max-w-full max-h-60 rounded-lg mt-2 border border-slate-800" />`;
+            }
+
+            row.innerHTML = `
+                <div class="dp w-8 h-8 rounded-xl flex-shrink-0 flex items-center justify-center font-bold text-white text-xs border border-white/20" style="background: ${myProfile.avatar_color}">${myProfile.username.substring(0,2).toUpperCase()}</div>
+                <div class="bg-indigo-650/40 border border-slate-800 p-3.5 rounded-2xl rounded-tr-none relative shadow-xl">
+                    <div id="content-box-${data.msg_id}">${innerContent}</div>
+                    <div class="flex items-center justify-end gap-1 mt-1.5">
+                        <span class="text-[9px] text-slate-500">Offline Queue</span>
+                        <svg class="w-3.5 h-3.5 text-slate-500 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1l-1.5-1.5L12 1m0 19v-1l1.5 1.5L12 23m-9-11h1l1.5-1.5L4 11m19 1h-1l-1.5 1.5L20 13M12 12a3 3 0 100-6 3 3 0 000 6z"></path></svg>
+                    </div>
+                </div>
+            `;
+            container.appendChild(row);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function renderTemporaryLocalMessage(data) {
+            const container = document.getElementById('messages-container');
+            if (document.getElementById(`msg-wrapper-${data.msg_id}`)) return;
+
+            const row = document.createElement('div');
+            row.id = `msg-wrapper-${data.msg_id}`;
+            row.className = 'msg-row me flex gap-3 max-w-[85%] self-end flex-row-reverse ml-auto';
+            
+            let innerContent = "";
+            if (data.view_once) {
+                innerContent = `<div class="text-xs italic text-indigo-400">[View Once Protection Sent]</div>`;
+            } else {
+                if (data.text) innerContent += `<div class="text-sm">${escapeHtml(data.text)}</div>`;
+                if (data.image) innerContent += `<img src="${data.image}" class="max-w-full max-h-60 rounded-lg mt-2 border border-slate-800" />`;
+            }
+
+            row.innerHTML = `
+                <div class="dp w-8 h-8 rounded-xl flex-shrink-0 flex items-center justify-center font-bold text-white text-xs border border-white/20" style="background: ${myProfile.avatar_color}">${myProfile.username.substring(0,2).toUpperCase()}</div>
+                <div class="bg-indigo-650/80 border border-slate-800 p-3.5 rounded-2xl rounded-tr-none relative shadow-xl">
+                    <div id="content-box-${data.msg_id}">${innerContent}</div>
+                    <div class="flex items-center justify-end gap-1 mt-1.5">
+                        <span id="tick-container-${data.msg_id}">
+                            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                        </span>
+                    </div>
+                </div>
+            `;
+            container.appendChild(row);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function syncOfflineQueue() {
+            document.getElementById('offline-bar').classList.add('hidden');
+            if (messageQueue.length > 0 && socket && socket.connected) {
+                messageQueue.forEach(payload => {
+                    const el = document.getElementById(`msg-wrapper-${payload.msg_id}`);
+                    if (el) {
+                        el.remove();
+                    }
+                    renderTemporaryLocalMessage(payload);
+                    socket.emit('send_msg', payload);
+                });
+                messageQueue = [];
+            }
+        }
+
+        function unveilViewOnceMessage(msgId, encodedText, imageSrc) {
+            const box = document.getElementById(`content-box-${msgId}`);
+            if (!box) return;
+            
+            const decodedText = decodeURIComponent(atob(encodedText));
+            let elements = "";
+            if (decodedText) elements += `<div class="text-sm">${escapeHtml(decodedText)}</div>`;
+            if (imageSrc) elements += `<img src="${imageSrc}" class="max-w-full max-h-60 rounded-lg mt-2 border border-slate-800" />`;
+            
+            box.innerHTML = elements;
+            
+            let remaining = 8;
+            const timerDiv = document.createElement('div');
+            timerDiv.className = "text-[10px] text-rose-500 font-bold mt-2";
+            timerDiv.innerText = `Destruction inside ${remaining} seconds...`;
+            box.appendChild(timerDiv);
+
+            const counter = setInterval(() => {
+                remaining--;
+                if (remaining <= 0) {
+                    clearInterval(counter);
+                    box.innerHTML = `<div class="text-xs italic text-slate-500">[Content Permanently Extinguished]</div>`;
+                } else {
+                    timerDiv.innerText = `Destruction inside ${remaining} seconds...`;
+                }
+            }, 1000);
+        }
+
+        function escapeHtml(text) {
+            return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+        }
+
+        if (Notification.permission !== "granted" && Notification.permission !== "denied") {
+            Notification.requestPermission();
+        }
+    </script>
+</body>
+</html>
